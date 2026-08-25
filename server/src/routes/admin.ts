@@ -1,0 +1,37 @@
+export default {
+  type: 'admin' as const,
+  routes: [
+    {
+      method: 'GET',
+      path: '/content-types',
+      handler: 'ai-page-generator.listContentTypes',
+      config: {
+        policies: [],
+      },
+    },
+    {
+      method: 'GET',
+      path: '/content-types/:uid/schema',
+      handler: 'ai-page-generator.getSchema',
+      config: {
+        policies: [],
+      },
+    },
+    {
+      method: 'POST',
+      path: '/generate',
+      handler: 'ai-page-generator.generate',
+      config: {
+        policies: [],
+      },
+    },
+    {
+      method: 'POST',
+      path: '/create',
+      handler: 'ai-page-generator.create',
+      config: {
+        policies: [],
+      },
+    },
+  ],
+};

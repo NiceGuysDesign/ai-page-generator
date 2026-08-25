@@ -1,0 +1,37 @@
+export const PLUGIN_ID = 'ai-page-generator';
+
+export const GENERATE_ACTION = `plugin::${PLUGIN_ID}.generate`;
+export const CREATE_ACTION = `plugin::${PLUGIN_ID}.create`;
+
+/** Default OpenRouter model id (OpenAI-compatible API). */
+export const DEFAULT_MODEL = 'openai/gpt-4o-mini';
+export const DEFAULT_API_KEY_ENV_VAR = 'OPENROUTER_API_KEY';
+export const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
+
+export const MAX_PROMPT_LENGTH = 8_000;
+export const OPENAI_TIMEOUT_MS = 120_000;
+
+export const SEO_TITLE_MAX = 70;
+export const SEO_DESCRIPTION_MAX = 160;
+
+/** Built-in / system attributes the AI must never invent. */
+export const SKIP_ATTRIBUTE_TYPES = new Set([
+  'password',
+  'private',
+  'relation',
+  'media',
+]);
+
+export const SKIP_ATTRIBUTE_NAMES = new Set([
+  'id',
+  'documentId',
+  'createdAt',
+  'updatedAt',
+  'publishedAt',
+  'createdBy',
+  'updatedBy',
+  'locale',
+  'localizations',
+  'strapi_stage',
+  'strapi_assignee',
+]);
