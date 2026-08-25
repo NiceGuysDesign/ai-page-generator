@@ -13,7 +13,6 @@ import {
   Field,
 } from '@strapi/design-system';
 import { Page, useFetchClient, useNotification } from '@strapi/strapi/admin';
-import { Layouts } from '@strapi/admin/strapi-admin';
 
 import { PLUGIN_ID } from '../pluginId';
 import { GeneratedPreview } from '../components/GeneratedPreview';
@@ -236,11 +235,13 @@ export const HomePage = () => {
   return (
     <Page.Main>
       <Page.Title>AI Page Generator</Page.Title>
-      <Layouts.Header
-        title="AI Page Generator"
-        subtitle="Generate draft content for any Collection or Single Type from a text prompt."
-      />
-      <Layouts.Content>
+      <Box padding={8}>
+        <Flex direction="column" alignItems="stretch" gap={2} paddingBottom={6}>
+          <Typography variant="alpha">AI Page Generator</Typography>
+          <Typography textColor="neutral600">
+            Generate draft content for any Collection or Single Type from a text prompt.
+          </Typography>
+        </Flex>
         {loadingTypes ? (
           <Flex justifyContent="center" padding={8}>
             <Loader>Loading content types…</Loader>
@@ -382,7 +383,7 @@ export const HomePage = () => {
             ) : null}
           </Flex>
         )}
-      </Layouts.Content>
+      </Box>
     </Page.Main>
   );
 };
