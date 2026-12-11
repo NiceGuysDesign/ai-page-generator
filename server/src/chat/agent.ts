@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
 import type { Core } from "@strapi/strapi";
 
 import { PLUGIN_ID } from "../constants";
+import type { MediaInfo } from "./content";
 import type { Proposal } from "./proposals";
 import { AppError, getConfig, getLocales, isPlainObject } from "./util";
 
@@ -20,8 +22,19 @@ export type Target = {
 type Conversation = {
   userId: string;
   messages: Anthropic.Beta.BetaMessageParam[];
+  /** Files the editor attached in this conversation (the only new files the agent may use). */
+  media: Map<number, MediaInfo>;
   updatedAt: number;
 };
+
+/** A file the editor picked in the Media Library for this message, with an optional note on where it goes. */
+export type AttachedMedia = { id: number; note?: string };
+
+const MAX_ATTACHED_PER_MESSAGE = 12;
+/** Image previews sent to Claude per message (small formats only, to keep tokens and latency low). */
+const MAX_IMAGE_PREVIEWS = 8;
+const MAX_PREVIEW_BYTES = 3_500_000;
+const PREVIEW_MIME = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
 
 const SERVER_FALLBACK_MODELS = /^claude-(opus-5|sonnet-5-5|fable-5)/;
 const CONVERSATION_TTL_MS = 6 * 60 * 60 * 1000;
@@ -40,7 +53,14 @@ Pages built from blocks (dynamic zone "blocks"):
 - Pick blocks by their purpose. A typical service page: hero → stats or features → steps → pricing/testimonials → faq → cta. Don't repeat the same block type next to itself.
 - The "services-list" block shows services from the Services collection (never type services into it). It only controls display: columns, layout, showIcons/showExcerpt, limit, and order (service slugs, one per line, shown first; the rest follow). To reorder services on a page, edit its "order" field.
 - Fill every block completely with natural, specific text in the site's tone; respect maxLength. Choose icons and variants from their enum values.
-- You cannot create a NEW kind of block, change the design, or add images. If the editor asks for that, say it needs a developer and offer the closest existing block instead.
+- You cannot create a NEW kind of block or change the design. If the editor asks for that, say it needs a developer and offer the closest existing block instead.
+
+Media (images, videos, files):
+- Fields of type "media" take file ids from the Media Library. You may use ONLY files the editor attached in this conversation (listed in the message as "Attached media", with previews of images) or files the entry already uses. Never invent ids or pick other files.
+- Put each file exactly where the editor's note says ("hero", "cover", "2nd block"). Without a note, decide from the preview, the file name and the field's purpose; if it is still unclear which field or block a file belongs to, ask one short question instead of guessing. Never put a file into a place unrelated to what it shows.
+- Respect allowedTypes (images / videos / files / audios) and "multiple" (one id or an array of ids).
+- If a page needs a picture and none was attached, leave the media field empty and tell the editor they can attach one with the "Медіа" button.
+- Media are not translated: other language versions reuse the same files.
 
 Rules:
 - Change only what the editor asked for. Keep existing texts unless asked.
@@ -310,7 +330,8 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
     input: unknown,
     userId: string,
     created: Proposal[],
-    target?: Target,
+    target: Target | undefined,
+    media: MediaInfo[],
   ): Promise<unknown> {
     const args = isPlainObject(input) ? input : {};
     // Hard limit: when the editor picked an entry (or "new"), proposals for anything else are refused.
@@ -392,6 +413,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
                 operations: Array.isArray(args.operations)
                   ? args.operations
                   : [],
+                media,
               })
             : name === "propose_new_entry"
               ? await proposalsService().proposeCreate({
@@ -399,6 +421,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
                   data: args.data,
                   locale,
                   translations: args.translations,
+                  media,
                 })
               : await proposalsService().proposeTranslation({
                   ...base,
@@ -425,12 +448,73 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
     }
   }
 
+  /** Bytes of a small version of an image (thumbnail/small format), for Claude to see what it shows. */
+  async function imagePreview(file: MediaInfo): Promise<Anthropic.Beta.BetaImageBlockParam | null> {
+    const f = file.formats ?? {};
+    const pick = f.small ?? f.thumbnail ?? f.medium ?? { url: file.url, mime: file.mime };
+    const mime = pick.mime ?? file.mime;
+    if (!PREVIEW_MIME.has(mime) || !pick.url) return null;
+    try {
+      let bytes: Buffer;
+      if (/^https?:\/\//.test(pick.url)) {
+        const res = await fetch(pick.url, { signal: AbortSignal.timeout(10_000) });
+        if (!res.ok) return null;
+        bytes = Buffer.from(await res.arrayBuffer());
+      } else {
+        // Local upload provider: /uploads/… lives in the public folder.
+        const publicDir = path.resolve(strapi.dirs.static.public);
+        const file_ = path.resolve(publicDir, "." + decodeURIComponent(pick.url.split("?")[0]));
+        if (!file_.startsWith(publicDir + path.sep)) return null;
+        if ((await stat(file_)).size > MAX_PREVIEW_BYTES) return null;
+        bytes = await readFile(file_);
+      }
+      if (bytes.length > MAX_PREVIEW_BYTES) return null;
+      return {
+        type: "image",
+        source: {
+          type: "base64",
+          media_type: mime as "image/jpeg" | "image/png" | "image/gif" | "image/webp",
+          data: bytes.toString("base64"),
+        },
+      };
+    } catch (error) {
+      strapi.log.debug(`[${PLUGIN_ID}] chat: no preview for file #${file.id}: ${String(error)}`);
+      return null;
+    }
+  }
+
+  /** "Attached media" for the model: a line per file (id, name, type, size, alt, note) and image previews. */
+  async function attachmentBlocks(files: MediaInfo[]): Promise<Anthropic.Beta.BetaContentBlockParam[]> {
+    if (files.length === 0) return [];
+    const line = (m: MediaInfo) =>
+      `- #${m.id} "${m.name}" (${m.mime}${m.width && m.height ? `, ${m.width}×${m.height}` : ""}${m.alt ? `, alt "${m.alt}"` : ""})` +
+      (m.note ? ` — editor's note: where it goes: "${m.note}"` : " — no note: decide from the preview, or ask");
+    const blocks: Anthropic.Beta.BetaContentBlockParam[] = [
+      {
+        type: "text",
+        text:
+          "Attached media (from the Media Library; use only these ids in media fields, each in the place its note says):\n" +
+          files.map(line).join("\n"),
+      },
+    ];
+    let previews = 0;
+    for (const m of files) {
+      if (previews >= MAX_IMAGE_PREVIEWS || !m.mime.startsWith("image/")) continue;
+      const image = await imagePreview(m);
+      if (!image) continue;
+      blocks.push({ type: "text", text: `Preview of #${m.id} "${m.name}":` }, image);
+      previews += 1;
+    }
+    return blocks;
+  }
+
   return {
     async chat(args: {
       userId: string;
       conversationId?: string;
       message: string;
       target?: Target;
+      media?: AttachedMedia[];
     }) {
       prune();
       const message = args.message.trim();
@@ -448,6 +532,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
         conversation = {
           userId: args.userId,
           messages: [],
+          media: new Map(),
           updatedAt: Date.now(),
         };
         conversations.set(conversationId, conversation);
@@ -465,9 +550,27 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
         : languages
           ? `[${languages.trim()}]`
           : "";
+      // Files attached to this message: loaded from the Media Library (unknown ids are refused).
+      const attachedNow: MediaInfo[] = [];
+      if (args.media?.length) {
+        if (args.media.length > MAX_ATTACHED_PER_MESSAGE)
+          throw new AppError(`Attach at most ${MAX_ATTACHED_PER_MESSAGE} files per message`);
+        const found = await content().loadMedia(args.media.map((m) => m.id));
+        for (const ref of args.media) {
+          const file = found.find((f: MediaInfo) => f.id === ref.id);
+          if (!file) throw new AppError(`File #${ref.id} is not in the Media Library`);
+          const note = ref.note?.trim().slice(0, 300) || undefined;
+          const entry = { ...file, note };
+          conversation.media.set(file.id, entry);
+          attachedNow.push(entry);
+        }
+      }
+      const text = context ? `${context}\n\n${message}` : message;
       messages.push({
         role: "user",
-        content: context ? `${context}\n\n${message}` : message,
+        content: attachedNow.length
+          ? [{ type: "text", text }, ...(await attachmentBlocks(attachedNow))]
+          : text,
       });
 
       const system = buildSystemPrompt(strapi);
@@ -530,6 +633,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
               args.userId,
               created,
               args.target,
+              [...conversation.media.values()],
             );
             toolResults.push({
               type: "tool_result",

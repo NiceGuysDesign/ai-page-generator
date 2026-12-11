@@ -4,6 +4,12 @@ export const GENERATE_ACTION = `plugin::${PLUGIN_ID}.generate`;
 export const CREATE_ACTION = `plugin::${PLUGIN_ID}.create`;
 export const CHAT_ACTION = `plugin::${PLUGIN_ID}.chat`;
 
+/** `config.generator.enabled` (default true). */
+export function isGeneratorEnabled(strapi: { config: { get: (k: string) => unknown } }): boolean {
+  const g = (strapi.config.get(`plugin::${PLUGIN_ID}.generator`) ?? {}) as { enabled?: unknown };
+  return g.enabled !== false;
+}
+
 /** Default OpenRouter model id (OpenAI-compatible API). */
 export const DEFAULT_MODEL = 'openai/gpt-4o-mini';
 export const DEFAULT_API_KEY_ENV_VAR = 'OPENROUTER_API_KEY';

@@ -25,6 +25,8 @@ export default {
     allowedContentTypes: null as string[] | null,
     seoTitleMax: SEO_TITLE_MAX,
     seoDescriptionMax: SEO_DESCRIPTION_MAX,
+    /** Page generator + "Translate existing" page (menu item "AI Page Generator"). Set false to hide it. */
+    generator: { enabled: true } as Record<string, unknown>,
     /**
      * AI chat sidebar (Claude only): edit existing entries by chatting, before/after diff, preview, history.
      * Off by default. See README → "AI chat" for every option.

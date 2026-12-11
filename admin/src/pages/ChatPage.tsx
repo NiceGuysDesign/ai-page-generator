@@ -6,10 +6,16 @@ import {
   Button,
   Flex,
   Loader,
+  TextInput,
   Textarea,
   Typography,
 } from "@strapi/design-system";
-import { Layouts, Page, useFetchClient } from "@strapi/strapi/admin";
+import {
+  Layouts,
+  Page,
+  useFetchClient,
+  useStrapiApp,
+} from "@strapi/strapi/admin";
 
 import { DevicePreview } from "../components/DevicePreview";
 import { PLUGIN_ID } from "../pluginId";
@@ -35,6 +41,8 @@ type Proposal = {
 };
 type Message = {
   role: "user" | "assistant" | "error";
+  /** Files the editor attached to this message. */
+  media?: Attachment[];
   text: string;
   proposals?: Proposal[];
 };
@@ -95,6 +103,90 @@ function errorMessage(error: unknown): string {
 const show = (v: unknown) =>
   v === null || v === undefined || v === "" ? "—" : String(v);
 
+/** A Media Library file attached to the next message, with the editor's note on where it goes. */
+type Attachment = {
+  id: number;
+  name: string;
+  mime: string;
+  thumb: string;
+  note: string;
+};
+type MediaView = {
+  __media: Array<{ id: number; name: string; thumb: string; mime: string }>;
+};
+const isMediaView = (v: unknown): v is MediaView =>
+  typeof v === "object" && v !== null && Array.isArray((v as MediaView).__media);
+
+/** Uploads have relative urls (/uploads/…) on the local provider; the admin may run on another origin. */
+const fileUrl = (url: string) =>
+  !url || /^(https?:|data:|blob:)/.test(url)
+    ? url
+    : `${((window as unknown as { strapi?: { backendURL?: string } }).strapi?.backendURL ?? "").replace(/\/$/, "")}${url}`;
+
+const Thumb = ({
+  file,
+  size = 48,
+}: {
+  file: { name: string; thumb: string; mime: string };
+  size?: number;
+}) =>
+  file.mime.startsWith("image/") && file.thumb ? (
+    <img
+      src={fileUrl(file.thumb)}
+      alt={file.name}
+      title={file.name}
+      style={{
+        width: size,
+        height: size,
+        objectFit: "cover",
+        borderRadius: 4,
+        display: "block",
+        background: "#f6f6f9",
+      }}
+    />
+  ) : (
+    <Flex
+      justifyContent="center"
+      alignItems="center"
+      title={file.name}
+      style={{
+        width: size,
+        height: size,
+        borderRadius: 4,
+        background: "#f0f0ff",
+        fontSize: 20,
+      }}
+    >
+      {file.mime.startsWith("video/") ? "🎬" : file.mime.startsWith("audio/") ? "🎵" : "📄"}
+    </Flex>
+  );
+
+/** A diff value: text, or thumbnails + names for media fields. */
+const DiffValue = ({ value, color, strike }: { value: unknown; color: string; strike?: boolean }) =>
+  isMediaView(value) ? (
+    <Flex gap={2} wrap="wrap" style={{ opacity: strike ? 0.55 : 1 }}>
+      {value.__media.map((m) => (
+        <Flex key={m.id} gap={2} alignItems="center">
+          <Thumb file={m} size={40} />
+          <Typography
+            textColor={color}
+            variant="pi"
+            style={{ textDecoration: strike ? "line-through" : undefined }}
+          >
+            {m.name}
+          </Typography>
+        </Flex>
+      ))}
+    </Flex>
+  ) : (
+    <Typography
+      textColor={color}
+      style={{ textDecoration: strike ? "line-through" : undefined }}
+    >
+      {show(value)}
+    </Typography>
+  );
+
 function contentManagerUrl({
   uid,
   kind,
@@ -139,20 +231,16 @@ const DiffTable = ({ diff }: { diff: DiffRow[] }) => (
           row.op !== "add" &&
           row.op !== "create" && (
             <Box marginTop={1} padding={2} background="danger100" hasRadius>
-              <Typography
-                textColor="danger700"
-                style={{
-                  textDecoration:
-                    row.op === "move" ? undefined : "line-through",
-                }}
-              >
-                {show(row.before)}
-              </Typography>
+              <DiffValue
+                value={row.before}
+                color="danger700"
+                strike={row.op !== "move"}
+              />
             </Box>
           )}
         {row.after !== null && row.after !== undefined && (
           <Box marginTop={1} padding={2} background="success100" hasRadius>
-            <Typography textColor="success700">{show(row.after)}</Typography>
+            <DiffValue value={row.after} color="success700" />
           </Box>
         )}
       </Box>
@@ -165,6 +253,41 @@ export const ChatPage = () => {
   const [config, setConfig] = React.useState<Config | null>(null);
   const [messages, setMessages] = React.useState<Message[]>([]);
   const [input, setInput] = React.useState("");
+  const [attachments, setAttachments] = React.useState<Attachment[]>([]);
+  const [pickerOpen, setPickerOpen] = React.useState(false);
+  // The Media Library picker registered by the upload plugin (the one rich-text editors use).
+  const components = useStrapiApp(
+    "AiChat",
+    (state: { components: Record<string, unknown> }) => state.components,
+  );
+  const MediaLibraryDialog = components["media-library"] as
+    | React.ComponentType<{
+        allowedTypes?: string[];
+        multiple?: boolean;
+        onClose: () => void;
+        onSelectAssets: (assets: Array<Record<string, unknown>>) => void;
+      }>
+    | undefined;
+  const addAssets = (assets: Array<Record<string, unknown>>) => {
+    setAttachments((prev) => {
+      const next = [...prev];
+      for (const a of assets) {
+        const id = Number(a.id);
+        if (!Number.isInteger(id) || next.some((x) => x.id === id)) continue;
+        const formats = (a.formats ?? {}) as Record<string, { url?: string }>;
+        const url = String(a.url ?? "");
+        next.push({
+          id,
+          name: String(a.name ?? `#${id}`),
+          mime: String(a.mime ?? ""),
+          thumb: formats.thumbnail?.url ?? url,
+          note: "",
+        });
+      }
+      return next.slice(0, 12);
+    });
+    setPickerOpen(false);
+  };
   const [busy, setBusy] = React.useState(false);
   const [conversationId, setConversationId] = React.useState<string | null>(
     null,
@@ -254,8 +377,13 @@ export const ChatPage = () => {
   const send = async () => {
     const text = input.trim();
     if (!text || busy) return;
+    const media = attachments;
     setInput("");
-    setMessages((prev) => [...prev, { role: "user", text }]);
+    setAttachments([]);
+    setMessages((prev) => [
+      ...prev,
+      { role: "user", text, media: media.length ? media : undefined },
+    ]);
     setBusy(true);
     try {
       const sel = resolveTarget(targetKey);
@@ -274,6 +402,9 @@ export const ChatPage = () => {
         message: text,
         conversationId,
         target,
+        media: media.length
+          ? media.map(({ id, note }) => ({ id, note: note.trim() || undefined }))
+          : undefined,
       });
       const res = data.data as {
         conversationId: string;
@@ -565,6 +696,20 @@ export const ChatPage = () => {
             >
               {m.text}
             </Typography>
+            {m.media && (
+              <Flex gap={2} wrap="wrap" marginTop={2}>
+                {m.media.map((f) => (
+                  <Box key={f.id} title={f.note ? `${f.name} → ${f.note}` : f.name}>
+                    <Thumb file={f} size={44} />
+                    {f.note && (
+                      <Typography variant="pi" textColor="neutral600">
+                        → {f.note}
+                      </Typography>
+                    )}
+                  </Box>
+                ))}
+              </Flex>
+            )}
             {m.proposals?.map((p) => (
               <Box
                 key={p.id}
@@ -633,6 +778,50 @@ export const ChatPage = () => {
       </Flex>
 
       <Box padding={4} style={{ borderTop: "1px solid #eaeaef" }}>
+        {attachments.length > 0 && (
+          <Flex direction="column" alignItems="stretch" gap={2} marginBottom={3}>
+            <Typography variant="pi" textColor="neutral600">
+              Медіа для цього повідомлення. Вкажіть, куди кожне: «hero», «обкладинка», «блок 3».
+            </Typography>
+            {attachments.map((f) => (
+              <Flex key={f.id} gap={2} alignItems="center">
+                <Thumb file={f} size={40} />
+                <Box style={{ flex: 1, minWidth: 0 }}>
+                  <Typography
+                    variant="pi"
+                    ellipsis
+                    style={{ display: "block", marginBottom: 2 }}
+                  >
+                    {f.name}
+                  </Typography>
+                  <TextInput
+                    aria-label={`Куди: ${f.name}`}
+                    placeholder="Куди це фото? Напр. «hero»"
+                    size="S"
+                    value={f.note}
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                      setAttachments((prev) =>
+                        prev.map((x) =>
+                          x.id === f.id ? { ...x, note: e.target.value } : x,
+                        ),
+                      )
+                    }
+                  />
+                </Box>
+                <Button
+                  variant="ghost"
+                  size="S"
+                  aria-label={`Прибрати ${f.name}`}
+                  onClick={() =>
+                    setAttachments((prev) => prev.filter((x) => x.id !== f.id))
+                  }
+                >
+                  ✕
+                </Button>
+              </Flex>
+            ))}
+          </Flex>
+        )}
         <Textarea
           aria-label="Повідомлення"
           placeholder="Що змінити на сайті?"
@@ -645,9 +834,22 @@ export const ChatPage = () => {
           }}
         />
         <Flex justifyContent="space-between" marginTop={2}>
-          <Typography variant="pi" textColor="neutral500">
-            {config?.model ?? ""}
-          </Typography>
+          <Flex gap={2} alignItems="center">
+            {MediaLibraryDialog && (
+              <Button
+                variant="tertiary"
+                size="S"
+                onClick={() => setPickerOpen(true)}
+                disabled={busy || !targetKey}
+                title="Обрати фото чи файли з медіатеки"
+              >
+                📎 Медіа
+              </Button>
+            )}
+            <Typography variant="pi" textColor="neutral500">
+              {config?.model ?? ""}
+            </Typography>
+          </Flex>
           <Button
             onClick={send}
             loading={busy}
@@ -657,6 +859,14 @@ export const ChatPage = () => {
             Надіслати
           </Button>
         </Flex>
+        {pickerOpen && MediaLibraryDialog && (
+          <MediaLibraryDialog
+            allowedTypes={["images", "videos", "files", "audios"]}
+            multiple
+            onClose={() => setPickerOpen(false)}
+            onSelectAssets={addAssets}
+          />
+        )}
       </Box>
     </Box>
   );

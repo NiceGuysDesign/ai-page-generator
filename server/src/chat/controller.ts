@@ -99,7 +99,17 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
     }, { requireEnabled: false }),
 
     chat: guard(async (ctx, userId) => {
-      const { message, conversationId, target } = ctx.request.body ?? {};
+      const { message, conversationId, target, media } = ctx.request.body ?? {};
+      let cleanMedia: { id: number; note?: string }[] | undefined;
+      if (media !== undefined && media !== null) {
+        if (!Array.isArray(media)) throw new AppError("media must be an array of { id, note }");
+        cleanMedia = media.map((m) => {
+          const item = (m ?? {}) as Record<string, unknown>;
+          const id = Number(item.id);
+          if (!Number.isInteger(id) || id <= 0) throw new AppError("media[].id must be a file id");
+          return { id, note: typeof item.note === "string" ? item.note : undefined };
+        });
+      }
       if (typeof message !== "string")
         throw new AppError("message is required");
       let cleanTarget:
@@ -135,6 +145,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
         userId,
         message,
         target: cleanTarget,
+        media: cleanMedia,
         conversationId:
           typeof conversationId === "string" ? conversationId : undefined,
       });

@@ -1,6 +1,6 @@
 import type { Core } from '@strapi/strapi';
 
-import { CREATE_ACTION, GENERATE_ACTION } from '../constants';
+import { CREATE_ACTION, GENERATE_ACTION, isGeneratorEnabled } from '../constants';
 
 export async function userHasAction(
   strapi: Core.Strapi,
@@ -48,6 +48,10 @@ export async function assertCanGenerate(
     ctx.unauthorized('Authentication required');
     return false;
   }
+  if (!isGeneratorEnabled(strapi)) {
+    ctx.forbidden('AI page generator is disabled (config.generator.enabled: false)');
+    return false;
+  }
   const allowed = await userHasAction(strapi, user, GENERATE_ACTION);
   if (!allowed) {
     ctx.forbidden(`Missing permission: ${GENERATE_ACTION}`);
@@ -63,6 +67,10 @@ export async function assertCanCreate(
 ): Promise<boolean> {
   if (!user) {
     ctx.unauthorized('Authentication required');
+    return false;
+  }
+  if (!isGeneratorEnabled(strapi)) {
+    ctx.forbidden('AI page generator is disabled (config.generator.enabled: false)');
     return false;
   }
   const allowed = await userHasAction(strapi, user, CREATE_ACTION);

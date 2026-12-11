@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Core } from "@strapi/strapi";
 
 import { PLUGIN_ID } from "../constants";
-import type { DiffRow, Operation } from "./content";
+import type { DiffRow, MediaInfo, Operation } from "./content";
 import { AppError, getConfig, getLocales } from "./util";
 
 type Data = Record<string, unknown>;
@@ -217,12 +217,15 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
       locale?: string;
       operations: Operation[];
       summary: string;
+      /** Files the editor attached in this conversation. */
+      media?: MediaInfo[];
     }) {
       const result = await content().computeChange(
         args.uid,
         args.documentId,
         args.operations,
         args.locale,
+        args.media,
       );
       if (result.diff.length === 0)
         throw new AppError(
@@ -250,12 +253,14 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
       locale?: string;
       translations?: unknown;
       summary: string;
+      media?: MediaInfo[];
     }) {
       const result = await content().computeCreate(
         args.uid,
         args.data,
         args.locale,
         args.translations,
+        args.media,
       );
       const extra = result.translations as Record<string, Data>;
       return Object.assign(
@@ -333,11 +338,13 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
       let snapshot: Record<string, unknown> | null = {};
       const docs = strapi.documents(proposal.uid as never);
       if (proposal.type === "create") {
-        // Re-validate: the slug may have been taken since the proposal.
+        // Re-validate: the slug may have been taken and files may have been deleted since the proposal.
         await content().computeCreate(
           proposal.uid,
           proposal.payload,
           proposal.locale,
+          undefined,
+          await content().mediaOf(proposal.uid, proposal.payload),
         );
         const created = await docs.create({
           data: proposal.payload as never,

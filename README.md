@@ -31,7 +31,7 @@ npm i @nice-guys-agency/ai-page-generator
    - **Create AI-generated content** (`plugin::ai-page-generator.create`);
    - **Use AI chat** (`plugin::ai-page-generator.chat`).
 
-   Super Admin gets all three automatically.
+   Super Admin gets all three automatically. A disabled feature registers no permission, so its menu item is hidden.
 
 ## `config/plugins.ts` examples
 
@@ -70,6 +70,7 @@ export default ({ env }) => ({
 ### Common options
 
 ```ts
+// generator: { enabled: false }, // hide "AI Page Generator" (e.g. a project that only uses the chat)
 // siteContext: 'Dental clinic website. Write in a calm professional tone.',
 // systemPrompt: '...', // full override of the generation prompt (translation keeps its own)
 // allowedContentTypes: ['api::blog.blog', 'api::page.page'],
@@ -121,11 +122,11 @@ Shown when the site has more than one locale.
   - fields that are not localized (shared);
   - technical fields whose name matches `link|url|href|order|slug|email|phone`.
 - Text the model left out or returned with a different structure stays as in the source. The API lists those fields in `untranslated`, and the admin shows a warning.
-- Media and relations are not copied to new locales. Attach them in Content Manager.
+- Media and relations are not copied to new locales. Attach them in Content Manager, or use the AI chat, which reuses the same files in every language.
 
 ## AI chat
 
-Sidebar → **AI Chat**. The chat is off by default and only works with Claude (`ANTHROPIC_API_KEY`), whatever `provider` the generator uses.
+Sidebar → **AI Chat** (✨). The chat is off by default and only works with Claude (`ANTHROPIC_API_KEY`), whatever `provider` the generator uses.
 
 ### Config
 
@@ -159,15 +160,30 @@ Sidebar → **AI Chat**. The chat is off by default and only works with Claude (
 
 1. Pick a page from the list, or **new page** for a collection type. For a localized type, also pick the language.
 2. Describe the change: text, block order, a new block, number of columns, a translation into another language.
+   To use photos or files, click **📎 Медіа**, pick them in the Media Library and write next to each where it goes ("hero", "cover").
 3. Review the diff. Nothing is saved yet.
 4. Click **Save as draft**, check the draft preview, then **Publish** in Content Manager.
 5. **History** shows every saved change. **Roll back** restores the previous draft. A new entry or translation is deleted if it was never published.
+
+### Media
+
+- The editor attaches files from the Strapi Media Library to a message. Each file can have a note on where it goes.
+- Claude gets the list of files (id, name, type, size, alt, note) and small previews of the images, so it sees what each photo shows.
+- It puts a file into the media field the note names. Without a note, it decides from the preview, and asks if the place is unclear.
+- The server accepts in media fields only:
+  - files attached in this conversation;
+  - files the entry already uses.
+  A file not attached in this conversation is refused, even if it is in the library. The type must match the field's `allowedTypes`.
+- The diff shows thumbnails with file names, so the editor sees which photo goes where.
+- Other language versions reuse the same files.
+- Previews come from the `small` / `thumbnail` format: read from `public/uploads` with the local provider, or downloaded by URL with S3 / Cloudinary.
 
 ### Safety rules (enforced on the server, not in the prompt)
 
 - Only `allowedContentTypes` can be read or changed.
 - When a page is selected, the chat can change only that page. It can create entries only when **new page** is selected.
-- Every value is validated against the schema: enums, max length, required fields, unique slug, allowed block types.
+- Every value is validated against the schema: enums, max length, required fields, unique slug, allowed block types, and the type of each media file.
+- Media fields accept only files the editor attached in this conversation, or files the entry already uses.
 - Changes are always saved as drafts and never published. Saving is refused if the draft changed after the proposal was made.
 - Translations follow the same rules as **Translate** above.
 
@@ -188,14 +204,14 @@ All routes are under `/ai-page-generator` (admin auth).
 | `POST /translations/save` | create | `{ uid, documentId, from, translations }` → saved locales with admin links |
 | `GET /chat/config` | chat | chat settings for the UI (`enabled`, locales, preview) |
 | `GET /chat/targets` | chat | pages the chat can work on, with locales and preview paths |
-| `POST /chat/message` | chat | `{ message, conversationId?, target: { uid, documentId?, create?, locale? } }` → `{ reply, proposals }` |
+| `POST /chat/message` | chat | `{ message, conversationId?, target: { uid, documentId?, create?, locale? }, media?: [{ id, note? }] }` → `{ reply, proposals }` |
 | `DELETE /chat/conversations/:id` | chat | forget a conversation |
 | `POST /chat/proposals/:id/apply` · `/discard` | chat | save a proposal as a draft, or drop it |
 | `GET /chat/history` · `POST /chat/history/:id/rollback` | chat | saved changes and rollback |
 
 ## Notes
 
-- Media and relations are left out of the AI schema. Attach them in Content Manager.
+- Generator: media and relations are left out of the AI schema; attach them in Content Manager. The AI chat can place Media Library files (see **AI chat → Media**).
 - Entries are always saved as **drafts** when Draft & Publish is enabled.
 - Payload normalization is schema-driven (Strapi Blocks, heading enums, incomplete media components).
 

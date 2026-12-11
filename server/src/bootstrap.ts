@@ -1,6 +1,6 @@
 import type { Core } from '@strapi/strapi';
 
-import { CHAT_ACTION, CREATE_ACTION, GENERATE_ACTION, PLUGIN_ID } from './constants';
+import { CHAT_ACTION, CREATE_ACTION, GENERATE_ACTION, PLUGIN_ID, isGeneratorEnabled } from './constants';
 import { getConfig as getChatConfig, hasChatApiKey } from './chat/util';
 import { getProviderSettings } from './services/provider';
 
@@ -21,7 +21,11 @@ async function ensureSuperAdminPermissions(strapi: Core.Strapi) {
       (existing || []).map((p: { action?: string }) => p.action)
     );
 
-    const toAdd = [GENERATE_ACTION, CREATE_ACTION, CHAT_ACTION].filter(
+    const enabled = [
+      ...(isGeneratorEnabled(strapi) ? [GENERATE_ACTION, CREATE_ACTION] : []),
+      ...(getChatConfig(strapi).enabled ? [CHAT_ACTION] : []),
+    ];
+    const toAdd = enabled.filter(
       (action) => !have.has(action)
     );
     if (toAdd.length === 0) return;
@@ -47,13 +51,15 @@ async function ensureSuperAdminPermissions(strapi: Core.Strapi) {
 }
 
 export default async ({ strapi }: { strapi: Core.Strapi }) => {
-  try {
-    const { provider, model } = getProviderSettings(strapi);
-    strapi.log.info(`[${PLUGIN_ID}] Using ${provider === 'anthropic' ? 'Claude API' : 'OpenRouter'}, model ${model}`);
-  } catch (error) {
-    strapi.log.warn(
-      `[${PLUGIN_ID}] ${error instanceof Error ? error.message : String(error)} Generation endpoints will return an error until configured.`
-    );
+  if (isGeneratorEnabled(strapi)) {
+    try {
+      const { provider, model } = getProviderSettings(strapi);
+      strapi.log.info(`[${PLUGIN_ID}] Using ${provider === 'anthropic' ? 'Claude API' : 'OpenRouter'}, model ${model}`);
+    } catch (error) {
+      strapi.log.warn(
+        `[${PLUGIN_ID}] ${error instanceof Error ? error.message : String(error)} Generation endpoints will return an error until configured.`
+      );
+    }
   }
 
   const chat = getChatConfig(strapi);
