@@ -51,5 +51,14 @@ export default {
       handler: 'ai-page-generator.saveTranslations',
       config: { policies: [] },
     },
+    // AI chat (config.chat)
+    { method: 'GET', path: '/chat/config', handler: 'chat.config', config: { policies: [] } },
+    { method: 'POST', path: '/chat/message', handler: 'chat.chat', config: { policies: [] } },
+    { method: 'DELETE', path: '/chat/conversations/:conversationId', handler: 'chat.reset', config: { policies: [] } },
+    { method: 'GET', path: '/chat/targets', handler: 'chat.targets', config: { policies: [] } },
+    { method: 'POST', path: '/chat/proposals/:id/apply', handler: 'chat.apply', config: { policies: [] } },
+    { method: 'POST', path: '/chat/proposals/:id/discard', handler: 'chat.discard', config: { policies: [] } },
+    { method: 'GET', path: '/chat/history', handler: 'chat.history', config: { policies: [] } },
+    { method: 'POST', path: '/chat/history/:id/rollback', handler: 'chat.rollback', config: { policies: [] } },
   ],
 };

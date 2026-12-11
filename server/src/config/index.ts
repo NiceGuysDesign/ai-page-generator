@@ -25,8 +25,16 @@ export default {
     allowedContentTypes: null as string[] | null,
     seoTitleMax: SEO_TITLE_MAX,
     seoDescriptionMax: SEO_DESCRIPTION_MAX,
+    /**
+     * AI chat sidebar (Claude only): edit existing entries by chatting, before/after diff, preview, history.
+     * Off by default. See README → "AI chat" for every option.
+     */
+    chat: { enabled: false } as Record<string, unknown>,
   },
-  validator(config: { provider?: unknown }) {
+  validator(config: { provider?: unknown; chat?: { allowedContentTypes?: unknown } }) {
+    if (config?.chat?.allowedContentTypes !== undefined && !Array.isArray(config.chat.allowedContentTypes)) {
+      throw new Error('ai-page-generator: chat.allowedContentTypes must be an array of content-type UIDs');
+    }
     if (config?.provider != null && config.provider !== 'openrouter' && config.provider !== 'anthropic') {
       throw new Error('ai-page-generator: provider must be "openrouter" or "anthropic"');
     }

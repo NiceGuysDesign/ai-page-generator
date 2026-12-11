@@ -1,4 +1,4 @@
-import { Sparkle } from '@strapi/icons';
+import { Message, Sparkle } from '@strapi/icons';
 
 import { PLUGIN_ID } from './pluginId';
 import { Initializer } from './components/Initializer';
@@ -18,6 +18,18 @@ export default {
       Component: () => import('./pages/App'),
       // Visible to all authenticated admins; API still enforces RBAC.
       permissions: [],
+    });
+
+    // AI chat (config.chat); the page explains how to enable it when it is off.
+    app.addMenuLink({
+      to: `/plugins/${PLUGIN_ID}/chat`,
+      icon: Message,
+      intlLabel: {
+        id: `${PLUGIN_ID}.chat.name`,
+        defaultMessage: 'AI Chat',
+      },
+      Component: () => import('./pages/App'),
+      permissions: [{ action: `plugin::${PLUGIN_ID}.chat`, subject: null }],
     });
 
     app.registerPlugin({

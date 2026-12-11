@@ -1,6 +1,7 @@
 import type { Core } from '@strapi/strapi';
 
-import { CREATE_ACTION, GENERATE_ACTION, PLUGIN_ID } from './constants';
+import { CHAT_ACTION, CREATE_ACTION, GENERATE_ACTION, PLUGIN_ID } from './constants';
+import { getConfig as getChatConfig, hasChatApiKey } from './chat/util';
 import { getProviderSettings } from './services/provider';
 
 async function ensureSuperAdminPermissions(strapi: Core.Strapi) {
@@ -20,7 +21,7 @@ async function ensureSuperAdminPermissions(strapi: Core.Strapi) {
       (existing || []).map((p: { action?: string }) => p.action)
     );
 
-    const toAdd = [GENERATE_ACTION, CREATE_ACTION].filter(
+    const toAdd = [GENERATE_ACTION, CREATE_ACTION, CHAT_ACTION].filter(
       (action) => !have.has(action)
     );
     if (toAdd.length === 0) return;
@@ -52,6 +53,19 @@ export default async ({ strapi }: { strapi: Core.Strapi }) => {
   } catch (error) {
     strapi.log.warn(
       `[${PLUGIN_ID}] ${error instanceof Error ? error.message : String(error)} Generation endpoints will return an error until configured.`
+    );
+  }
+
+  const chat = getChatConfig(strapi);
+  if (chat.enabled) {
+    if (!hasChatApiKey(strapi)) {
+      strapi.log.warn(`[${PLUGIN_ID}] chat: ${chat.apiKeyEnvVar} is not set. The chat will fail until it is configured.`);
+    }
+    if (chat.allowedContentTypes.length === 0) {
+      strapi.log.warn(`[${PLUGIN_ID}] chat: allowedContentTypes is empty — the chat cannot touch any content.`);
+    }
+    strapi.log.info(
+      `[${PLUGIN_ID}] chat: model ${chat.model}, allowed ${chat.allowedContentTypes.join(', ') || '—'}`
     );
   }
 

@@ -2,6 +2,7 @@ export const PLUGIN_ID = 'ai-page-generator';
 
 export const GENERATE_ACTION = `plugin::${PLUGIN_ID}.generate`;
 export const CREATE_ACTION = `plugin::${PLUGIN_ID}.create`;
+export const CHAT_ACTION = `plugin::${PLUGIN_ID}.chat`;
 
 /** Default OpenRouter model id (OpenAI-compatible API). */
 export const DEFAULT_MODEL = 'openai/gpt-4o-mini';

@@ -6,6 +6,9 @@ import create from './create';
 import normalize from './normalize';
 import aiPageGenerator from './ai-page-generator';
 import translate from './translate';
+import chatAgent from '../chat/agent';
+import chatContent from '../chat/content';
+import chatProposals from '../chat/proposals';
 
 export default {
   'content-type-schema': contentTypeSchema,
@@ -16,4 +19,7 @@ export default {
   normalize,
   'ai-page-generator': aiPageGenerator,
   translate,
+  'chat-agent': chatAgent,
+  'chat-content': chatContent,
+  'chat-proposals': chatProposals,
 };

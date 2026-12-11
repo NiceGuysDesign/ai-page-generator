@@ -1,7 +1,7 @@
 {
   "name": "@nice-guys-agency/ai-page-generator",
-  "version": "0.2.0",
-  "description": "Strapi 5 plugin that generates draft content entries from natural-language prompts via OpenRouter",
+  "version": "0.3.0",
+  "description": "Strapi 5 plugin: generate, translate and edit content with AI (Claude or OpenRouter): prompt generator, multi-locale translation and an AI chat sidebar with diff, preview and history",
   "license": "MIT",
   "author": "NiceGuysAgency",
   "repository": {
@@ -17,6 +17,9 @@
     "strapi-plugin",
     "ai",
     "openrouter",
+    "claude",
+    "anthropic",
+    "i18n",
     "content-generator",
     "cms"
   ],
@@ -25,7 +28,7 @@
   },
   "strapi": {
     "name": "ai-page-generator",
-    "description": "Generate draft Strapi entries for any Collection or Single Type from a text prompt",
+    "description": "Generate, translate and edit Strapi entries with AI",
     "kind": "plugin",
     "displayName": "AI Page Generator"
   },
