@@ -102,6 +102,9 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
       const locale = body.locale;
       const mode = body.mode;
       const currentData = body.currentData;
+      const translateTo = Array.isArray(body.translateTo)
+        ? body.translateTo.filter((code): code is string => typeof code === 'string')
+        : undefined;
 
       if (!uid || typeof uid !== 'string') {
         throw new AppError('uid is required', 400);
@@ -138,6 +141,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
             currentData && typeof currentData === 'object' && !Array.isArray(currentData)
               ? (currentData as Record<string, unknown>)
               : undefined,
+          translateTo,
           signal: ac.signal,
         });
 
@@ -158,12 +162,16 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
       const uid = body.uid;
       const data = body.data;
       const locale = body.locale;
+      const translations = body.translations;
 
       if (!uid || typeof uid !== 'string') {
         throw new AppError('uid is required', 400);
       }
       if (!data || typeof data !== 'object' || Array.isArray(data)) {
         throw new AppError('data object is required', 400);
+      }
+      if (translations !== undefined && (typeof translations !== 'object' || translations === null || Array.isArray(translations))) {
+        throw new AppError('translations must be an object keyed by locale', 400);
       }
 
       const result = await strapi
@@ -173,9 +181,72 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
           uid,
           data: data as Record<string, unknown>,
           locale: typeof locale === 'string' ? locale : undefined,
+          translations: translations as Record<string, unknown> | undefined,
         });
 
       ctx.body = { success: true, data: result };
+    } catch (error) {
+      sendError(strapi, ctx, error);
+    }
+  },
+
+  async listEntries(ctx: KoaContext) {
+    const ok = await assertCanGenerate(strapi, ctx.state.user, ctx);
+    if (!ok) return;
+    try {
+      const uid = decodeURIComponent(ctx.params.uid || '');
+      if (!uid) throw new AppError('uid is required', 400);
+      const data = await strapi.plugin('ai-page-generator').service('translate').listEntries(uid);
+      ctx.body = { success: true, data };
+    } catch (error) {
+      sendError(strapi, ctx, error);
+    }
+  },
+
+  /** Translate an existing entry into other locales. Writes nothing (preview). */
+  async translate(ctx: KoaContext) {
+    const ok = await assertCanGenerate(strapi, ctx.state.user, ctx);
+    if (!ok) return;
+    const ac = new AbortController();
+    const onClose = () => ac.abort();
+    ctx.req?.on?.('close', onClose);
+    try {
+      const body = ctx.request.body ?? {};
+      if (typeof body.uid !== 'string' || !body.uid) throw new AppError('uid is required', 400);
+      if (!Array.isArray(body.to)) throw new AppError('to must be an array of locale codes', 400);
+      const data = await strapi.plugin('ai-page-generator').service('translate').translateEntry({
+        uid: body.uid,
+        documentId: typeof body.documentId === 'string' ? body.documentId : undefined,
+        from: String(body.from ?? ''),
+        to: body.to.filter((code): code is string => typeof code === 'string'),
+        signal: ac.signal,
+      });
+      ctx.body = { success: true, data };
+    } catch (error) {
+      sendError(strapi, ctx, error);
+    } finally {
+      ctx.req?.off?.('close', onClose);
+    }
+  },
+
+  /** Save reviewed translations as drafts (texts only; everything else is taken from the source entry). */
+  async saveTranslations(ctx: KoaContext) {
+    const ok = await assertCanCreate(strapi, ctx.state.user, ctx);
+    if (!ok) return;
+    try {
+      const body = ctx.request.body ?? {};
+      if (typeof body.uid !== 'string' || !body.uid) throw new AppError('uid is required', 400);
+      const translations = body.translations;
+      if (!translations || typeof translations !== 'object' || Array.isArray(translations)) {
+        throw new AppError('translations must be an object keyed by locale', 400);
+      }
+      const data = await strapi.plugin('ai-page-generator').service('translate').saveTranslations({
+        uid: body.uid,
+        documentId: typeof body.documentId === 'string' ? body.documentId : undefined,
+        from: String(body.from ?? ''),
+        translations: translations as Record<string, unknown>,
+      });
+      ctx.body = { success: true, data };
     } catch (error) {
       sendError(strapi, ctx, error);
     }

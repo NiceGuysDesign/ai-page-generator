@@ -8,6 +8,11 @@ export const DEFAULT_MODEL = 'openai/gpt-4o-mini';
 export const DEFAULT_API_KEY_ENV_VAR = 'OPENROUTER_API_KEY';
 export const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
 
+/** provider: 'anthropic' — official Claude API (@anthropic-ai/sdk). */
+export const DEFAULT_ANTHROPIC_MODEL = 'claude-opus-5-5';
+export const DEFAULT_ANTHROPIC_API_KEY_ENV_VAR = 'ANTHROPIC_API_KEY';
+export const DEFAULT_ANTHROPIC_EFFORT = 'medium';
+
 export const MAX_PROMPT_LENGTH = 8_000;
 export const OPENAI_TIMEOUT_MS = 120_000;
 

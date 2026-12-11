@@ -1,6 +1,6 @@
 {
   "name": "@nice-guys-agency/ai-page-generator",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Strapi 5 plugin that generates draft content entries from natural-language prompts via OpenRouter",
   "license": "MIT",
   "author": "NiceGuysAgency",
@@ -59,6 +59,7 @@
     "prepublishOnly": "npm run build"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
     "openai": "^4.104.0"
   },
   "devDependencies": {

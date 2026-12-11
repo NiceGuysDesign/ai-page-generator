@@ -19,6 +19,8 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
     locale?: string;
     mode?: GenerateMode;
     currentData?: Record<string, unknown>;
+    /** Also generate these locales (same entry, texts translated). Localized types only. */
+    translateTo?: string[];
     signal?: AbortSignal;
   }) {
     const prompt = typeof params.prompt === 'string' ? params.prompt.trim() : '';
@@ -63,10 +65,30 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
       normalize.normalize(cleaned, params.uid)
     );
 
+    // Same page in other languages: translate the generated texts, keep everything else from the main version.
+    const translations: Record<string, Record<string, unknown>> = {};
+    const untranslated: Record<string, string[]> = {};
+    const targets = [...new Set(params.translateTo ?? [])].filter((code) => code && code !== params.locale);
+    if (targets.length) {
+      if (!schema.localized) throw new AppError('This content type is not localized', 400);
+      const translate = strapi.plugin('ai-page-generator').service('translate');
+      for (const to of targets) {
+        const raw = await strapi
+          .plugin('ai-page-generator')
+          .service('openai')
+          .translateStructuredContent({ schema, data: finalData, from: params.locale, to, signal: params.signal });
+        const merged = translate.merge(params.uid, finalData, raw);
+        translations[to] = merged.data;
+        untranslated[to] = merged.untranslated;
+      }
+    }
+
     return {
       uid: params.uid,
       schema,
       data: finalData,
+      translations,
+      untranslated,
     };
   },
 
@@ -74,6 +96,8 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
     uid: string;
     data: Record<string, unknown>;
     locale?: string;
+    /** Other locale versions to create on the same document: { en: {...} } (texts only are used). */
+    translations?: Record<string, unknown>;
   }) {
     const validate = strapi.plugin('ai-page-generator').service('validate');
     const normalize = strapi.plugin('ai-page-generator').service('normalize');
@@ -90,10 +114,18 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
       normalize.normalize(cleaned, params.uid)
     );
 
-    return strapi.plugin('ai-page-generator').service('create').createDraft({
+    const created = await strapi.plugin('ai-page-generator').service('create').createDraft({
       uid: params.uid,
       data: finalData,
       locale: params.locale,
     });
+
+    const codes = Object.keys(params.translations ?? {}).filter((code) => code !== params.locale);
+    if (codes.length === 0) return created;
+    const extra = await strapi
+      .plugin('ai-page-generator')
+      .service('translate')
+      .writeLocales(params.uid, created.documentId, finalData, Object.fromEntries(codes.map((c) => [c, params.translations![c]])));
+    return { ...created, translations: extra.saved };
   },
 });

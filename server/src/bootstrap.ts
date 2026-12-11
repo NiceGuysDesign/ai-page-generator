@@ -1,12 +1,7 @@
 import type { Core } from '@strapi/strapi';
 
-import {
-  CREATE_ACTION,
-  DEFAULT_API_KEY_ENV_VAR,
-  DEFAULT_MODEL,
-  GENERATE_ACTION,
-  PLUGIN_ID,
-} from './constants';
+import { CREATE_ACTION, GENERATE_ACTION, PLUGIN_ID } from './constants';
+import { getProviderSettings } from './services/provider';
 
 async function ensureSuperAdminPermissions(strapi: Core.Strapi) {
   try {
@@ -51,22 +46,14 @@ async function ensureSuperAdminPermissions(strapi: Core.Strapi) {
 }
 
 export default async ({ strapi }: { strapi: Core.Strapi }) => {
-  const envVar =
-    (strapi.config.get(`plugin::${PLUGIN_ID}.apiKeyEnvVar`) as string) ||
-    DEFAULT_API_KEY_ENV_VAR;
-  const apiKey = process.env[envVar];
-  if (!apiKey || !apiKey.trim()) {
+  try {
+    const { provider, model } = getProviderSettings(strapi);
+    strapi.log.info(`[${PLUGIN_ID}] Using ${provider === 'anthropic' ? 'Claude API' : 'OpenRouter'}, model ${model}`);
+  } catch (error) {
     strapi.log.warn(
-      `[${PLUGIN_ID}] ${envVar} is not set. Generation endpoints will return an error until configured.`
+      `[${PLUGIN_ID}] ${error instanceof Error ? error.message : String(error)} Generation endpoints will return an error until configured.`
     );
   }
-
-  const model =
-    (strapi.config.get(`plugin::${PLUGIN_ID}.model`) as string | undefined) ||
-    process.env.AI_PAGE_GENERATOR_MODEL ||
-    DEFAULT_MODEL;
-
-  strapi.log.info(`[${PLUGIN_ID}] Using model via OpenRouter: ${model}`);
 
   await ensureSuperAdminPermissions(strapi);
 };

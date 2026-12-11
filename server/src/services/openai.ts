@@ -1,17 +1,21 @@
 import OpenAI from 'openai';
 import type { Core } from '@strapi/strapi';
 
-import {
-  DEFAULT_API_KEY_ENV_VAR,
-  DEFAULT_BASE_URL,
-  DEFAULT_MODEL,
-  OPENAI_TIMEOUT_MS,
-  PLUGIN_ID,
-} from '../constants';
+import { DEFAULT_BASE_URL, OPENAI_TIMEOUT_MS, PLUGIN_ID } from '../constants';
+import { anthropicText } from './anthropic';
 import { AppError, type ContentTypeAiSchema } from './content-type-schema';
-import { resolveSystemPrompt } from './system-prompt';
+import { getProviderSettings } from './provider';
+import { TRANSLATE_SYSTEM_PROMPT, resolveSystemPrompt } from './system-prompt';
 
 export type GenerateMode = 'create' | 'edit';
+
+export type TranslateParams = {
+  schema: ContentTypeAiSchema;
+  data: Record<string, unknown>;
+  from?: string;
+  to: string;
+  signal?: AbortSignal;
+};
 
 export type GenerateParams = {
   schema: ContentTypeAiSchema;
@@ -21,33 +25,6 @@ export type GenerateParams = {
   currentData?: Record<string, unknown>;
   signal?: AbortSignal;
 };
-
-function getModel(strapi: Core.Strapi): string {
-  const fromConfig = strapi.config.get(`plugin::${PLUGIN_ID}.model`) as
-    | string
-    | undefined;
-  // Prefer page-generator model; do NOT inherit translator Claude by default
-  // (Claude often wraps JSON in markdown fences).
-  return (
-    (typeof fromConfig === 'string' && fromConfig.trim()) ||
-    process.env.AI_PAGE_GENERATOR_MODEL?.trim() ||
-    DEFAULT_MODEL
-  );
-}
-
-function getApiKey(strapi: Core.Strapi): string {
-  const envVar =
-    (strapi.config.get(`plugin::${PLUGIN_ID}.apiKeyEnvVar`) as string) ||
-    DEFAULT_API_KEY_ENV_VAR;
-  const key = process.env[envVar];
-  if (!key || !key.trim()) {
-    throw new AppError(
-      `AI API key is not configured. Set ${envVar} in the server environment.`,
-      500
-    );
-  }
-  return key.trim();
-}
 
 function getBaseUrl(strapi: Core.Strapi): string {
   const fromConfig = strapi.config.get(`plugin::${PLUGIN_ID}.baseUrl`) as
@@ -188,10 +165,7 @@ function mapProviderError(error: unknown): AppError {
     return new AppError('AI rate limit exceeded. Please try again later.', 429);
   }
   if (status === 401 || status === 403) {
-    return new AppError(
-      'AI authentication failed. Check OPENROUTER_API_KEY.',
-      502
-    );
+    return new AppError('AI authentication failed. Check the API key.', 502);
   }
   if (status === 408 || anyErr.code === 'ETIMEDOUT') {
     return new AppError('AI request timed out. Please try again.', 408);
@@ -218,80 +192,103 @@ function supportsJsonObjectMode(model: string): boolean {
   return true;
 }
 
-export default ({ strapi }: { strapi: Core.Strapi }) => ({
-  async generateStructuredContent(
-    params: GenerateParams
-  ): Promise<Record<string, unknown>> {
-    const apiKey = getApiKey(strapi);
-    const model = getModel(strapi);
-    const baseURL = getBaseUrl(strapi);
-    const client = new OpenAI({
-      apiKey,
-      baseURL,
-      timeout: OPENAI_TIMEOUT_MS,
-      defaultHeaders: {
-        'HTTP-Referer':
-          process.env.AI_PAGE_GENERATOR_REFERER || 'https://strapi.local',
-        'X-Title':
-          process.env.AI_PAGE_GENERATOR_APP_NAME ||
-          'Strapi AI Page Generator',
-      },
-    });
+function buildTranslateMessage(params: TranslateParams): string {
+  return [
+    `Translate this ${params.schema.displayName} entry${params.from ? ` from locale "${params.from}"` : ''} into locale "${params.to}".`,
+    'Schema JSON (for field meaning and maxLength limits):',
+    JSON.stringify({ fields: params.schema.fields }, null, 2),
+    'Source entry JSON:',
+    JSON.stringify(params.data, null, 2),
+    'CRITICAL OUTPUT RULES:',
+    '- Reply with ONE raw JSON object only, no markdown fences, no commentary.',
+    '- Same keys, same nesting, same array lengths and order, same "__component" values as the source.',
+    '- Translate every human-readable text. Keep URLs, anchors (#...), paths, slugs, emails, phone numbers and enum values unchanged.',
+  ].join('\n\n');
+}
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), OPENAI_TIMEOUT_MS);
+/** OpenRouter (OpenAI-compatible API): one chat completion that must contain a JSON object. */
+async function openRouterText(
+  strapi: Core.Strapi,
+  params: { system: string; user: string; signal?: AbortSignal }
+): Promise<string> {
+  const { apiKey, model } = getProviderSettings(strapi);
+  const client = new OpenAI({
+    apiKey,
+    baseURL: getBaseUrl(strapi),
+    timeout: OPENAI_TIMEOUT_MS,
+    defaultHeaders: {
+      'HTTP-Referer': process.env.AI_PAGE_GENERATOR_REFERER || 'https://strapi.local',
+      'X-Title': process.env.AI_PAGE_GENERATOR_APP_NAME || 'Strapi AI Page Generator',
+    },
+  });
+  const requestBody: OpenAI.Chat.ChatCompletionCreateParamsNonStreaming = {
+    model,
+    temperature: 0.3,
+    messages: [
+      { role: 'system', content: params.system },
+      { role: 'user', content: params.user },
+    ],
+  };
+  if (supportsJsonObjectMode(model)) {
+    requestBody.response_format = { type: 'json_object' };
+  }
+  let completion: OpenAI.Chat.ChatCompletion;
+  try {
+    completion = await client.chat.completions.create(requestBody, { signal: params.signal });
+  } catch (error) {
+    // Some OpenRouter models reject response_format — retry without it.
+    if (!requestBody.response_format) throw error;
+    delete requestBody.response_format;
+    completion = await client.chat.completions.create(requestBody, { signal: params.signal });
+  }
+  return normalizeMessageContent(completion.choices?.[0]?.message?.content);
+}
 
-    const onAbort = () => controller.abort();
-    if (params.signal) {
-      if (params.signal.aborted) {
-        clearTimeout(timeout);
-        throw new AppError('Generation was cancelled', 408);
-      }
-      params.signal.addEventListener('abort', onAbort, { once: true });
-    }
-
-    try {
-      const requestBody: OpenAI.Chat.ChatCompletionCreateParamsNonStreaming = {
-        model,
-        temperature: 0.3,
-        messages: [
-          { role: 'system', content: resolveSystemPrompt(strapi) },
-          { role: 'user', content: buildUserMessage(params) },
-        ],
-      };
-
-      if (supportsJsonObjectMode(model)) {
-        requestBody.response_format = { type: 'json_object' };
-      }
-
-      let completion: OpenAI.Chat.ChatCompletion;
-      try {
-        completion = await client.chat.completions.create(requestBody, {
-          signal: controller.signal,
-        });
-      } catch (error) {
-        // Some OpenRouter models reject response_format — retry without it.
-        if (requestBody.response_format) {
-          delete requestBody.response_format;
-          completion = await client.chat.completions.create(requestBody, {
-            signal: controller.signal,
-          });
-        } else {
-          throw error;
-        }
-      }
-
-      const raw = normalizeMessageContent(
-        completion.choices?.[0]?.message?.content
-      );
-      return extractJsonObject(raw);
-    } catch (error) {
-      throw mapProviderError(error);
-    } finally {
+/** Sends one system + user message to the configured provider and returns the JSON object it answered with. */
+async function requestJson(
+  strapi: Core.Strapi,
+  params: { system: string; user: string; signal?: AbortSignal }
+): Promise<Record<string, unknown>> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), OPENAI_TIMEOUT_MS);
+  const onAbort = () => controller.abort();
+  if (params.signal) {
+    if (params.signal.aborted) {
       clearTimeout(timeout);
-      if (params.signal) {
-        params.signal.removeEventListener('abort', onAbort);
-      }
+      throw new AppError('Generation was cancelled', 408);
     }
+    params.signal.addEventListener('abort', onAbort, { once: true });
+  }
+  try {
+    const call = { system: params.system, user: params.user, signal: controller.signal };
+    const raw =
+      getProviderSettings(strapi).provider === 'anthropic'
+        ? await anthropicText(strapi, call)
+        : await openRouterText(strapi, call);
+    return extractJsonObject(raw);
+  } catch (error) {
+    throw mapProviderError(error);
+  } finally {
+    clearTimeout(timeout);
+    params.signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+export default ({ strapi }: { strapi: Core.Strapi }) => ({
+  async generateStructuredContent(params: GenerateParams): Promise<Record<string, unknown>> {
+    return requestJson(strapi, {
+      system: resolveSystemPrompt(strapi),
+      user: buildUserMessage(params),
+      signal: params.signal,
+    });
+  },
+
+  /** Same structure, texts in another language. The caller merges it onto the source (see services/translate). */
+  async translateStructuredContent(params: TranslateParams): Promise<Record<string, unknown>> {
+    return requestJson(strapi, {
+      system: resolveSystemPrompt(strapi, TRANSLATE_SYSTEM_PROMPT),
+      user: buildTranslateMessage(params),
+      signal: params.signal,
+    });
   },
 });

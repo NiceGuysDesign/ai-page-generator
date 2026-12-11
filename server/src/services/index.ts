@@ -5,6 +5,7 @@ import openai from './openai';
 import create from './create';
 import normalize from './normalize';
 import aiPageGenerator from './ai-page-generator';
+import translate from './translate';
 
 export default {
   'content-type-schema': contentTypeSchema,
@@ -14,4 +15,5 @@ export default {
   create,
   normalize,
   'ai-page-generator': aiPageGenerator,
+  translate,
 };

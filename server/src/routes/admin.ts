@@ -33,5 +33,23 @@ export default {
         policies: [],
       },
     },
+    {
+      method: 'GET',
+      path: '/content-types/:uid/entries',
+      handler: 'ai-page-generator.listEntries',
+      config: { policies: [] },
+    },
+    {
+      method: 'POST',
+      path: '/translate',
+      handler: 'ai-page-generator.translate',
+      config: { policies: [] },
+    },
+    {
+      method: 'POST',
+      path: '/translations/save',
+      handler: 'ai-page-generator.saveTranslations',
+      config: { policies: [] },
+    },
   ],
 };
