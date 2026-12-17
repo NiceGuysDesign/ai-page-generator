@@ -17,6 +17,7 @@ import {
   useStrapiApp,
 } from "@strapi/strapi/admin";
 
+import { ConversationList, type ConversationSummary } from "../components/ConversationList";
 import { DevicePreview } from "../components/DevicePreview";
 import { PLUGIN_ID } from "../pluginId";
 
@@ -292,6 +293,9 @@ export const ChatPage = () => {
   const [conversationId, setConversationId] = React.useState<string | null>(
     null,
   );
+  const [chatsOpen, setChatsOpen] = React.useState(false);
+  const [chats, setChats] = React.useState<ConversationSummary[] | null>(null);
+  const [chatsError, setChatsError] = React.useState<string | null>(null);
   const [history, setHistory] = React.useState<HistoryEntry[]>([]);
   const [previewKey, setPreviewKey] = React.useState(0);
   const [previewPath, setPreviewPath] = React.useState<string | null>(null);
@@ -421,6 +425,9 @@ export const ChatPage = () => {
         .find((p) => p.type === "update" && p.previewPath);
       if (withPath?.previewPath) setPreviewPath(withPath.previewPath);
     } catch (e) {
+      // The server forgets a message it could not answer: give it back to send again.
+      setInput((cur) => cur || text);
+      setAttachments((cur) => (cur.length ? cur : media));
       setMessages((prev) => [
         ...prev,
         { role: "error", text: errorMessage(e) },
@@ -494,11 +501,101 @@ export const ChatPage = () => {
     }
   };
 
-  const newConversation = async () => {
-    if (conversationId)
-      await del(`${BASE}/conversations/${conversationId}`).catch(() => undefined);
+  /** Earlier chats stay saved: they are in the "Чати" list. */
+  const newConversation = () => {
     setConversationId(null);
     setMessages([]);
+    setChatsOpen(false);
+  };
+
+  const showChats = async () => {
+    setChatsOpen(true);
+    setChats(null);
+    setChatsError(null);
+    try {
+      const { data } = await get<{ data: ConversationSummary[] }>(
+        `${BASE}/conversations`,
+      );
+      setChats(data.data);
+    } catch (e) {
+      setChats([]);
+      setChatsError(errorMessage(e));
+    }
+  };
+
+  const openConversation = async (id: string) => {
+    setActionBusy(id);
+    setChatsError(null);
+    try {
+      const { data } = await get<{
+        data: {
+          id: string;
+          target: ConversationSummary["target"];
+          messages: Message[];
+        };
+      }>(`${BASE}/conversations/${id}`);
+      const { target, messages: saved } = data.data;
+      const list = await loadTargets();
+      setConversationId(id);
+      setMessages(saved);
+      if (target?.locale) setLocale(target.locale);
+      const group = list.find((g) => g.uid === target?.uid);
+      const exists = group?.entries.some(
+        (e) => e.documentId === target?.documentId,
+      );
+      // The page may have been deleted since: then the editor picks another one.
+      selectTarget(
+        !group || !target
+          ? ""
+          : exists
+            ? `${group.uid}|${target.documentId}`
+            : !target.documentId && group.kind === "collectionType"
+              ? `${group.uid}|new`
+              : "",
+        list,
+      );
+      setPreviewKey((k) => k + 1);
+      setChatsOpen(false);
+    } catch (e) {
+      setChatsError(errorMessage(e));
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  const deleteConversation = async (c: ConversationSummary) => {
+    if (!window.confirm(`Видалити чат «${c.title}»? Зміни на сайті залишаться.`))
+      return;
+    setActionBusy(c.id);
+    setChatsError(null);
+    try {
+      await del(`${BASE}/conversations/${c.id}`);
+      setChats((prev) => prev?.filter((x) => x.id !== c.id) ?? null);
+      if (c.id === conversationId) {
+        setConversationId(null);
+        setMessages([]);
+      }
+    } catch (e) {
+      setChatsError(errorMessage(e));
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  const targetLabel = (target: ConversationSummary["target"]) => {
+    if (!target) return "";
+    const group = targets.find((g) => g.uid === target.uid);
+    const name =
+      group?.kind === "singleType"
+        ? group.displayName
+        : (group?.entries.find((e) => e.documentId === target.documentId)
+            ?.title ??
+          target.title ??
+          group?.displayName ??
+          "");
+    return target.locale && (config?.locales.length ?? 0) > 1
+      ? `${name} · ${LANG(target.locale)}`
+      : name;
   };
 
   const selected = targetKey ? resolveTarget(targetKey) : null;
@@ -552,10 +649,20 @@ export const ChatPage = () => {
         </Typography>
         <Flex gap={1}>
           <Button
+            variant={chatsOpen ? "secondary" : "tertiary"}
+            size="S"
+            onClick={() => (chatsOpen ? setChatsOpen(false) : showChats())}
+            disabled={busy || actionBusy !== null}
+            aria-expanded={chatsOpen}
+            title="Попередні чати"
+          >
+            Чати
+          </Button>
+          <Button
             variant="tertiary"
             size="S"
             onClick={newConversation}
-            disabled={busy}
+            disabled={busy || actionBusy !== null}
           >
             Нова розмова
           </Button>
@@ -569,12 +676,34 @@ export const ChatPage = () => {
           </Button>
         </Flex>
       </Flex>
+      {chatsOpen && (
+        <>
+          {chatsError && (
+            <Box padding={4}>
+              <Typography variant="pi" textColor="danger600">
+                {chatsError}
+              </Typography>
+            </Box>
+          )}
+          <ConversationList
+            items={chats}
+            currentId={conversationId}
+            busyId={actionBusy}
+            targetLabel={targetLabel}
+            onOpen={openConversation}
+            onDelete={deleteConversation}
+          />
+        </>
+      )}
       <Flex
         direction="column"
         alignItems="stretch"
         gap={1}
         padding={4}
-        style={{ borderBottom: "1px solid #eaeaef" }}
+        style={{
+          borderBottom: "1px solid #eaeaef",
+          display: chatsOpen ? "none" : undefined,
+        }}
       >
         <Typography variant="sigma" textColor="neutral600">
           Що редагуємо
@@ -590,6 +719,7 @@ export const ChatPage = () => {
             padding: "8px 10px",
             fontSize: 14,
             background: "#fff",
+            color: "#32324d",
           }}
         >
           <option value="" disabled>
@@ -662,7 +792,11 @@ export const ChatPage = () => {
         alignItems="stretch"
         gap={3}
         padding={4}
-        style={{ flex: 1, overflowY: "auto" }}
+        style={{
+          flex: 1,
+          overflowY: "auto",
+          display: chatsOpen ? "none" : undefined,
+        }}
       >
         {messages.length === 0 && (
           <Typography textColor="neutral600">
@@ -777,7 +911,13 @@ export const ChatPage = () => {
         )}
       </Flex>
 
-      <Box padding={4} style={{ borderTop: "1px solid #eaeaef" }}>
+      <Box
+        padding={4}
+        style={{
+          borderTop: "1px solid #eaeaef",
+          display: chatsOpen ? "none" : undefined,
+        }}
+      >
         {attachments.length > 0 && (
           <Flex direction="column" alignItems="stretch" gap={2} marginBottom={3}>
             <Typography variant="pi" textColor="neutral600">

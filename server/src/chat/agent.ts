@@ -7,6 +7,7 @@ import type { Core } from "@strapi/strapi";
 
 import { PLUGIN_ID } from "../constants";
 import type { MediaInfo } from "./content";
+import { type Conversation, previewLabel } from "./conversations";
 import type { Proposal } from "./proposals";
 import { AppError, getConfig, getLocales, isPlainObject } from "./util";
 
@@ -19,14 +20,6 @@ export type Target = {
   locale?: string;
 };
 
-type Conversation = {
-  userId: string;
-  messages: Anthropic.Beta.BetaMessageParam[];
-  /** Files the editor attached in this conversation (the only new files the agent may use). */
-  media: Map<number, MediaInfo>;
-  updatedAt: number;
-};
-
 /** A file the editor picked in the Media Library for this message, with an optional note on where it goes. */
 export type AttachedMedia = { id: number; note?: string };
 
@@ -37,7 +30,6 @@ const MAX_PREVIEW_BYTES = 3_500_000;
 const PREVIEW_MIME = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
 
 const SERVER_FALLBACK_MODELS = /^claude-(opus-5|sonnet-5-5|fable-5)/;
-const CONVERSATION_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_MESSAGE_LENGTH = 4000;
 
 const BASE_SYSTEM_PROMPT = `You are the content assistant inside the Strapi admin panel of a website.
@@ -304,7 +296,6 @@ function buildSystemPrompt(strapi: Core.Strapi): string {
 }
 
 export default ({ strapi }: { strapi: Core.Strapi }) => {
-  const conversations = new Map<string, Conversation>();
   let client: Anthropic | null = null;
   // The configured env var (default ANTHROPIC_API_KEY); without it the SDK falls back to its own
   // credential chain (ANTHROPIC_AUTH_TOKEN or an `ant auth login` profile locally).
@@ -318,12 +309,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
 
   const content = () => strapi.plugin(PLUGIN_ID).service("chat-content");
   const proposalsService = () => strapi.plugin(PLUGIN_ID).service("chat-proposals");
-
-  function prune() {
-    const cutoff = Date.now() - CONVERSATION_TTL_MS;
-    for (const [id, c] of conversations)
-      if (c.updatedAt < cutoff) conversations.delete(id);
-  }
+  const conversations = () => strapi.plugin(PLUGIN_ID).service("chat-conversations");
 
   async function runTool(
     name: string,
@@ -502,10 +488,26 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
       if (previews >= MAX_IMAGE_PREVIEWS || !m.mime.startsWith("image/")) continue;
       const image = await imagePreview(m);
       if (!image) continue;
-      blocks.push({ type: "text", text: `Preview of #${m.id} "${m.name}":` }, image);
+      blocks.push({ type: "text", text: previewLabel(m) }, image);
       previews += 1;
     }
     return blocks;
+  }
+
+  /** A conversation loaded from the database holds file references instead of images: read the previews again. */
+  async function restoreImages(c: Conversation) {
+    for (const m of c.messages) {
+      if (typeof m.content === "string") continue;
+      m.content = await Promise.all(
+        m.content.map(async (block) => {
+          const ref = block as unknown as { type: string; id: number };
+          if (ref.type !== "image_ref") return block;
+          const file = c.media.get(ref.id);
+          const image = file && (await imagePreview(file));
+          return image || { type: "text" as const, text: "(preview is no longer available)" };
+        }),
+      );
+    }
   }
 
   return {
@@ -516,26 +518,73 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
       target?: Target;
       media?: AttachedMedia[];
     }) {
-      prune();
       const message = args.message.trim();
       if (!message) throw new AppError("Message is empty");
       if (message.length > MAX_MESSAGE_LENGTH)
         throw new AppError(`Message is too long (max ${MAX_MESSAGE_LENGTH})`);
 
       const config = getConfig(strapi);
-      let conversationId = args.conversationId;
-      let conversation = conversationId
-        ? conversations.get(conversationId)
-        : undefined;
-      if (!conversation || conversation.userId !== args.userId) {
-        conversationId = randomUUID();
-        conversation = {
-          userId: args.userId,
-          messages: [],
-          media: new Map(),
-          updatedAt: Date.now(),
-        };
-        conversations.set(conversationId, conversation);
+      const existing: Conversation | null = args.conversationId
+        ? await conversations().get(args.conversationId, args.userId)
+        : null;
+      if (args.conversationId && !existing)
+        throw new AppError("This conversation no longer exists. Start a new one.", 404);
+      const conversation: Conversation = existing ?? {
+        id: randomUUID(),
+        userId: args.userId,
+        title: message.replace(/\s+/g, " ").slice(0, 100),
+        messages: [],
+        view: [],
+        media: new Map(),
+        proposals: [],
+        revision: 0,
+        updatedAt: Date.now(),
+      };
+      if (conversation.busy)
+        throw new AppError("The previous message in this conversation is still being answered", 409);
+      conversation.busy = true;
+      // If the turn fails (API error), the conversation returns to its last complete state.
+      const turns = conversation.messages.length;
+      const mediaBefore = new Map(conversation.media);
+      try {
+        const result = await this.answer(conversation, args, message);
+        conversation.busy = false;
+        try {
+          await conversations().save(conversation, { touch: true });
+        } catch (error) {
+          strapi.log.error(`[${PLUGIN_ID}] chat: could not save the conversation: ${String(error)}`);
+        }
+        return result;
+      } catch (error) {
+        conversation.messages.length = turns;
+        conversation.media = mediaBefore;
+        conversation.busy = false;
+        // A proposal may have been saved or discarded while the answer was being prepared.
+        if (conversation.revision > 0) await conversations().save(conversation).catch(() => undefined);
+        throw error;
+      }
+    },
+
+    /** One editor message → Claude ↔ tools → reply. Changes `conversation`; the caller saves it. */
+    async answer(
+      conversation: Conversation,
+      args: { userId: string; target?: Target; media?: AttachedMedia[] },
+      message: string,
+    ) {
+      const config = getConfig(strapi);
+      let resumedNote = "";
+      if (conversation.resumed) {
+        await restoreImages(conversation);
+        conversation.resumed = false;
+      }
+      if (conversation.announceResume) {
+        const states = conversation.proposals.map(
+          (p) => `- "${p.summary}": ${p.status === "applied" ? "saved as a draft" : p.status === "discarded" ? "discarded by the editor" : "not saved yet"}`,
+        );
+        resumedNote =
+          "\n[The editor came back to this earlier conversation. Content may have changed since: read the entry again before proposing." +
+          (states.length ? ` Your earlier proposals:\n${states.join("\n")}` : "") +
+          "]";
       }
       const { messages } = conversation;
       const t = args.target;
@@ -565,7 +614,8 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
           attachedNow.push(entry);
         }
       }
-      const text = context ? `${context}\n\n${message}` : message;
+      const head = `${context}${resumedNote}`.trim();
+      const text = head ? `${head}\n\n${message}` : message;
       messages.push({
         role: "user",
         content: attachedNow.length
@@ -663,18 +713,30 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
       if (last?.role === "user" && Array.isArray(last.content)) {
         messages.push({ role: "assistant", content: reply || "…" });
       }
-      conversation.updatedAt = Date.now();
+      conversation.announceResume = false;
+      for (const p of created) p.conversationId = conversation.id;
+      conversation.proposals.push(...created);
+      if (t) conversation.target = t;
+      conversation.view.push(
+        {
+          role: "user",
+          text: message,
+          media: attachedNow.length
+            ? attachedNow.map((m) => ({ id: m.id, name: m.name, mime: m.mime, thumb: m.thumb, note: m.note ?? "" }))
+            : undefined,
+        },
+        {
+          role: "assistant",
+          text: reply,
+          proposalIds: created.length ? created.map((p) => p.id) : undefined,
+        },
+      );
 
       return {
-        conversationId,
+        conversationId: conversation.id,
         reply,
         proposals: created.map((p) => proposalsService().publicView(p)),
       };
-    },
-
-    reset(conversationId: string, userId: string) {
-      const c = conversations.get(conversationId);
-      if (c && c.userId === userId) conversations.delete(conversationId);
     },
   };
 };

@@ -30,6 +30,8 @@ export type ChatConfig = {
   previewDefaultLocale: string | null;
   /** Safety cap on model ↔ tool round trips per editor message. */
   maxToolRounds: number;
+  /** Saved conversations kept per admin user; the oldest are deleted. */
+  maxConversations: number;
 };
 
 const EFFORTS = new Set<Effort>(['low', 'medium', 'high', 'xhigh', 'max']);
@@ -49,6 +51,7 @@ export function getConfig(strapi: Core.Strapi): ChatConfig {
   const c = (isPlainObject(root.chat) ? root.chat : {}) as Record<string, unknown>;
   const effort = (str(c.effort) ?? str(root.effort) ?? 'medium') as Effort;
   const rounds = Number(c.maxToolRounds);
+  const kept = Math.floor(Number(c.maxConversations));
   return {
     enabled: c.enabled === true,
     model: str(c.model) ?? DEFAULT_ANTHROPIC_MODEL,
@@ -64,6 +67,7 @@ export function getConfig(strapi: Core.Strapi): ChatConfig {
     previewSecret: str(c.previewSecret),
     previewDefaultLocale: str(c.previewDefaultLocale),
     maxToolRounds: Number.isFinite(rounds) && rounds > 0 ? Math.min(rounds, 20) : 8,
+    maxConversations: Number.isFinite(kept) && kept > 0 ? Math.min(kept, 500) : 50,
   };
 }
 

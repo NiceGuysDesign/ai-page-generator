@@ -10,6 +10,8 @@ type Data = Record<string, unknown>;
 export type Proposal = {
   id: string;
   userId: string;
+  /** The chat it was made in. */
+  conversationId?: string;
   /** translate = a version of an existing entry in another language (new or replacing). */
   type: "update" | "create" | "translate";
   /** Language the change is written in (update, translate: the target language; create: the main language). */
@@ -61,11 +63,13 @@ const HISTORY_LIMIT = 50;
 const PROPOSAL_TTL_MS = 24 * 60 * 60 * 1000;
 
 export default ({ strapi }: { strapi: Core.Strapi }) => {
-  // In-memory is enough for a test; proposals are short-lived. History is persisted in the plugin store.
+  // Recent proposals. Older ones (or after a restart) are read from the saved conversation.
   const proposals = new Map<string, Proposal>();
   const store = () =>
     strapi.store({ type: "plugin", name: PLUGIN_ID, key: "chat-history" });
   const content = () => strapi.plugin(PLUGIN_ID).service("chat-content");
+  const conversations = () =>
+    strapi.plugin(PLUGIN_ID).service("chat-conversations");
 
   const readHistory = async () =>
     ((await store().get()) as HistoryEntry[] | null) ?? [];
@@ -112,8 +116,9 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
     return proposal;
   }
 
-  function getOwn(id: string, userId: string) {
-    const proposal = proposals.get(id);
+  async function getOwn(id: string, userId: string): Promise<Proposal> {
+    const proposal: Proposal | null =
+      proposals.get(id) ?? (await conversations().findProposal(id, userId));
     if (!proposal || proposal.userId !== userId)
       throw new AppError("Proposal not found or expired", 404);
     return proposal;
@@ -331,7 +336,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
 
     /** Editor clicked "Save as draft". The only code path that writes content. */
     async apply(id: string, userId: string) {
-      const proposal = getOwn(id, userId);
+      const proposal = await getOwn(id, userId);
       if (proposal.status !== "pending")
         throw new AppError(`Proposal is already ${proposal.status}`, 409);
 
@@ -415,6 +420,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
       }
 
       proposal.status = "applied";
+      await conversations().syncProposal(proposal);
       const entry: HistoryEntry = {
         id: randomUUID(),
         proposalId: proposal.id,
@@ -438,9 +444,12 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
       return view;
     },
 
-    discard(id: string, userId: string) {
-      const proposal = getOwn(id, userId);
-      if (proposal.status === "pending") proposal.status = "discarded";
+    async discard(id: string, userId: string) {
+      const proposal = await getOwn(id, userId);
+      if (proposal.status === "pending") {
+        proposal.status = "discarded";
+        await conversations().syncProposal(proposal);
+      }
       return proposal;
     },
 

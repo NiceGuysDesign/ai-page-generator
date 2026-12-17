@@ -150,6 +150,7 @@ Sidebar → **AI Chat** (✨). The chat is off by default and only works with Cl
         'api::service.service': '/services/{slug}', // {field} is taken from the entry
       },
       // model: 'claude-opus-5-5', effort: 'medium', apiKeyEnvVar: 'ANTHROPIC_API_KEY', maxToolRounds: 8,
+      // maxConversations: 50, // saved chats kept per admin user; the oldest are deleted
       // previewDefaultLocale: 'uk', // locale without a URL prefix on the front; default: Strapi default locale
     },
   },
@@ -164,6 +165,16 @@ Sidebar → **AI Chat** (✨). The chat is off by default and only works with Cl
 3. Review the diff. Nothing is saved yet.
 4. Click **Save as draft**, check the draft preview, then **Publish** in Content Manager.
 5. **History** shows every saved change. **Roll back** restores the previous draft. A new entry or translation is deleted if it was never published.
+
+### Earlier conversations
+
+- Every chat is saved after each answer. **Чати** in the chat header lists them, newest first. Open one to continue it: messages, files, proposals, page and language come back.
+- **Нова розмова** starts a new chat and keeps the old one. **✕** in the list deletes a chat. Content already saved from it stays.
+- Chats are kept in the database (table `ai_page_generator_chats`, created on the next start), so they survive a restart. The content type is hidden from the Content Manager and the Content-Type Builder.
+- Each admin user sees only their own chats. The newest `maxConversations` (50 by default) are kept.
+- A proposal that was not saved can still be saved later. If the page changed in the meantime, saving is refused and the editor asks again.
+- The stored history has no image data and no Claude thinking blocks. When a chat is continued, image previews are read from the Media Library again, and Claude is told which proposals were saved or discarded.
+- A continued chat sends its whole history to Claude, so long chats cost more per message. Start a new one for an unrelated task.
 
 ### Media
 
@@ -205,7 +216,9 @@ All routes are under `/ai-page-generator` (admin auth).
 | `GET /chat/config` | chat | chat settings for the UI (`enabled`, locales, preview) |
 | `GET /chat/targets` | chat | pages the chat can work on, with locales and preview paths |
 | `POST /chat/message` | chat | `{ message, conversationId?, target: { uid, documentId?, create?, locale? }, media?: [{ id, note? }] }` → `{ reply, proposals }` |
-| `DELETE /chat/conversations/:id` | chat | forget a conversation |
+| `GET /chat/conversations` | chat | the user's saved chats: `[{ id, title, target, lastMessageAt }]` |
+| `GET /chat/conversations/:id` | chat | one chat: `{ id, title, target, messages }` with proposals and their status |
+| `DELETE /chat/conversations/:id` | chat | delete a saved chat |
 | `POST /chat/proposals/:id/apply` · `/discard` | chat | save a proposal as a draft, or drop it |
 | `GET /chat/history` · `POST /chat/history/:id/rollback` | chat | saved changes and rollback |
 

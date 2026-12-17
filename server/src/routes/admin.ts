@@ -54,7 +54,9 @@ export default {
     // AI chat (config.chat)
     { method: 'GET', path: '/chat/config', handler: 'chat.config', config: { policies: [] } },
     { method: 'POST', path: '/chat/message', handler: 'chat.chat', config: { policies: [] } },
-    { method: 'DELETE', path: '/chat/conversations/:conversationId', handler: 'chat.reset', config: { policies: [] } },
+    { method: 'GET', path: '/chat/conversations', handler: 'chat.conversations', config: { policies: [] } },
+    { method: 'GET', path: '/chat/conversations/:conversationId', handler: 'chat.conversation', config: { policies: [] } },
+    { method: 'DELETE', path: '/chat/conversations/:conversationId', handler: 'chat.removeConversation', config: { policies: [] } },
     { method: 'GET', path: '/chat/targets', handler: 'chat.targets', config: { policies: [] } },
     { method: 'POST', path: '/chat/proposals/:id/apply', handler: 'chat.apply', config: { policies: [] } },
     { method: 'POST', path: '/chat/proposals/:id/discard', handler: 'chat.discard', config: { policies: [] } },

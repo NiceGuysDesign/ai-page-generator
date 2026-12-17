@@ -1,6 +1,6 @@
 {
   "name": "@nice-guys-agency/ai-page-generator",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Strapi 5 plugin: generate, translate and edit content with AI (Claude or OpenRouter): prompt generator, multi-locale translation and an AI chat sidebar with diff, preview and history",
   "license": "MIT",
   "author": "NiceGuysAgency",

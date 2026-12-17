@@ -8,6 +8,7 @@ import aiPageGenerator from './ai-page-generator';
 import translate from './translate';
 import chatAgent from '../chat/agent';
 import chatContent from '../chat/content';
+import chatConversations from '../chat/conversations';
 import chatProposals from '../chat/proposals';
 
 export default {
@@ -21,5 +22,6 @@ export default {
   translate,
   'chat-agent': chatAgent,
   'chat-content': chatContent,
+  'chat-conversations': chatConversations,
   'chat-proposals': chatProposals,
 };

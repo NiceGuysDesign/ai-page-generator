@@ -151,8 +151,14 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
       });
     }),
 
-    reset: guard(async (ctx, userId) => {
-      svc("agent").reset(ctx.params.conversationId, userId);
+    conversations: guard(async (_ctx, userId) => svc("conversations").list(userId)),
+
+    conversation: guard(async (ctx, userId) =>
+      svc("conversations").open(ctx.params.conversationId, userId),
+    ),
+
+    removeConversation: guard(async (ctx, userId) => {
+      await svc("conversations").remove(ctx.params.conversationId, userId);
       return { ok: true };
     }),
 
@@ -162,7 +168,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
 
     discard: guard(async (ctx, userId) =>
       svc("proposals").publicView(
-        svc("proposals").discard(ctx.params.id, userId),
+        await svc("proposals").discard(ctx.params.id, userId),
       ),
     ),
 
